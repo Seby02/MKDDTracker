@@ -1,0 +1,306 @@
+﻿@using System.Globalization
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4>Comparaison historique des rangs</h4>
+
+        <p class="text-muted">
+            Date en abscisse · Rang en ordonnée
+            (le rang #1 est en haut)
+        </p>
+
+        @if (AllPoints.Count == 0)
+        {
+            <p class="text-muted mb-0">
+                Aucun rang historique disponible.
+            </p>
+        }
+        else
+        {
+            <div class="d-flex flex-wrap gap-3 mb-3">
+                @foreach (var series in ChartSeries)
+                {
+                    <div class="d-flex align-items-center gap-2">
+                        <span style="@($"display:inline-block;width:20px;height:4px;background:{series.Color}")">
+                        </span>
+
+                        <strong>@series.PlayerName</strong>
+                    </div>
+                }
+            </div>
+
+            <div style="width:100%;overflow-x:auto;">
+                <div style="position:relative;width:100%;min-width:700px;aspect-ratio:900/400;">
+
+                    <svg viewBox="0 0 900 400"
+                         preserveAspectRatio="none"
+                         style="position:absolute;inset:0;width:100%;height:100%;"
+                         role="img"
+                         aria-label="Comparaison historique des rangs de plusieurs joueurs">
+
+                        @foreach (int tick in RankTicks)
+                        {
+                            <line x1="@SvgNumber(Left)"
+                                  y1="@SvgNumber(GetY(tick))"
+                                  x2="@SvgNumber(Right)"
+                                  y2="@SvgNumber(GetY(tick))"
+                                  stroke="#e5e7eb"
+                                  stroke-dasharray="4 4" />
+                        }
+
+                        @foreach (var series in ChartSeries)
+                        {
+                            @if (series.Points.Count >= 2)
+                            {
+                                <polyline points="@GetPolylinePoints(series.Points)"
+                                          fill="none"
+                                          stroke="@series.Color"
+                                          stroke-width="3"
+                                          stroke-linejoin="round"
+                                          stroke-linecap="round" />
+                            }
+
+                            @foreach (var point in series.Points)
+                            {
+                                <circle cx="@SvgNumber(GetX(point.Date))"
+                                        cy="@SvgNumber(GetY(point.Rank))"
+                                        r="5"
+                                        fill="@series.Color"
+                                        stroke="white"
+                                        stroke-width="2">
+
+                                    <title>
+                                        @series.PlayerName
+                                        @point.Date.ToString("dd/MM/yyyy")
+                                        Rang #@point.Rank
+                                    </title>
+
+                                </circle>
+                            }
+                        }
+                    </svg>
+
+                    @foreach (int tick in RankTicks)
+                    {
+                        <span class="multi-rank-axis-label"
+                              style="@LabelStyle(
+                                                                Left - 10,
+                                                                GetY(tick),
+                                                                "translate(-100%, -50%)")">
+
+                    #@tick
+
+                        </span>
+                                }
+
+                    @foreach (DateTimeOffset date in DateTicks)
+                    {
+                        <span class="multi-rank-axis-label"
+                              style="@LabelStyle(
+                                                                GetX(date),
+                                                                Bottom + 30,
+                                                                "translate(-50%, -50%)")">
+
+                    @date.ToString("dd/MM/yy")
+
+                        </span>
+                                }
+                </div>
+            </div>
+
+            <p class="text-muted mt-2 mb-0">
+                Chaque couleur représente un joueur.
+                Une trajectoire montante correspond
+                à une amélioration du rang.
+                Les rangs proviennent des classements
+                historiques reconstruits.
+            </p>
+        }
+    </div>
+</div>
+
+<style>
+    .multi-rank-axis-label {
+        position: absolute;
+        color: #6b7280;
+        font-size: 12px;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<HistoricalPlayerTimeSeries> Series
+    {
+        get;
+        set;
+    } = [];
+
+    private const double Left = 85;
+    private const double Right = 850;
+    private const double Top = 40;
+    private const double Bottom = 330;
+
+    private static readonly string[] Colors =
+    [
+        "#2563eb",
+        "#dc2626",
+        "#16a34a",
+        "#9333ea"
+    ];
+
+    private List<ChartSeriesEntry> ChartSeries =>
+        Series
+            .Select((series, index) =>
+                new ChartSeriesEntry(
+                    series.PlayerName,
+                    Colors[index % Colors.Length],
+                    series.Points
+                        .OrderBy(p => p.Date)
+                        .Select(p => new ChartPoint(
+                            p.Date,
+                            p.Rank))
+                        .ToList()))
+            .Where(s => s.Points.Count > 0)
+            .ToList();
+
+    private List<ChartPoint> AllPoints =>
+        ChartSeries
+            .SelectMany(s => s.Points)
+            .ToList();
+
+    private int MinRank =>
+        AllPoints.Count == 0
+            ? 1
+            : AllPoints.Min(p => p.Rank);
+
+    private int MaxRank =>
+        AllPoints.Count == 0
+            ? 1
+            : AllPoints.Max(p => p.Rank);
+
+    private DateTimeOffset MinDate =>
+        AllPoints.Min(p => p.Date);
+
+    private DateTimeOffset MaxDate =>
+        AllPoints.Max(p => p.Date);
+
+    private List<int> RankTicks
+    {
+        get
+        {
+            if (AllPoints.Count == 0)
+                return [];
+
+            if (MinRank == MaxRank)
+                return [MinRank];
+
+            int range = MaxRank - MinRank;
+
+            int step = Math.Max(
+                1,
+                (int)Math.Ceiling(range / 4.0));
+
+            var ticks = new List<int>();
+
+            for (int rank = MinRank;
+                 rank <= MaxRank;
+                 rank += step)
+            {
+                ticks.Add(rank);
+            }
+
+            if (!ticks.Contains(MaxRank))
+                ticks.Add(MaxRank);
+
+            return ticks;
+        }
+    }
+
+    private List<DateTimeOffset> DateTicks
+    {
+        get
+        {
+            if (AllPoints.Count == 0)
+                return [];
+
+            if (MinDate == MaxDate)
+                return [MinDate];
+
+            long duration =
+                (MaxDate - MinDate).Ticks;
+
+            return Enumerable.Range(0, 5)
+                .Select(index =>
+                    MinDate.AddTicks(duration * index / 4))
+                .ToList();
+        }
+    }
+
+    private double GetX(DateTimeOffset date)
+    {
+        if (MinDate == MaxDate)
+            return (Left + Right) / 2;
+
+        double total =
+            (MaxDate - MinDate).TotalSeconds;
+
+        double current =
+            (date - MinDate).TotalSeconds;
+
+        return Left +
+               current / total * (Right - Left);
+    }
+
+    private double GetY(int rank)
+    {
+        if (MinRank == MaxRank)
+            return (Top + Bottom) / 2;
+
+        return Top +
+               (rank - MinRank) /
+               (double)(MaxRank - MinRank) *
+               (Bottom - Top);
+    }
+
+    private string GetPolylinePoints(
+        IReadOnlyList<ChartPoint> points)
+    {
+        return string.Join(
+            " ",
+            points.Select(point =>
+                $"{SvgNumber(GetX(point.Date))}," +
+                SvgNumber(GetY(point.Rank))));
+    }
+
+    private static string SvgNumber(double value) =>
+        value.ToString(
+            "0.###",
+            CultureInfo.InvariantCulture);
+
+    private static string LabelStyle(
+        double x,
+        double y,
+        string transform)
+    {
+        string left =
+            (x / 900 * 100)
+                .ToString(CultureInfo.InvariantCulture);
+
+        string top =
+            (y / 400 * 100)
+                .ToString(CultureInfo.InvariantCulture);
+
+        return $"position:absolute;left:{left}%;top:{top}%;transform:{transform};";
+    }
+
+    private sealed record ChartPoint(
+        DateTimeOffset Date,
+        int Rank);
+
+    private sealed record ChartSeriesEntry(
+        string PlayerName,
+        string Color,
+        IReadOnlyList<ChartPoint> Points);
+}
