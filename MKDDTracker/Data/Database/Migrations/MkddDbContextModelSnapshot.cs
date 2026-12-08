@@ -189,6 +189,54 @@ namespace MKDDTracker.Scraper.Data.Database.Migrations
                     b.ToTable("HistoricalPlayerAliases");
                 });
 
+            modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddLeaderboardPerformance", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CourseId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Frequency")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("ImportedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("PlayerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Rank")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("RecordDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Standard")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeSpan>("Time")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TimeType")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("VideoUrl")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CourseId");
+
+                    b.HasIndex("PlayerId", "CourseId", "TimeType", "Frequency")
+                        .IsUnique();
+
+                    b.ToTable("LeaderboardPerformances");
+                });
+
             modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddPlayer", b =>
                 {
                     b.Property<int>("Id")
@@ -253,9 +301,30 @@ namespace MKDDTracker.Scraper.Data.Database.Migrations
                     b.Navigation("Player");
                 });
 
+            modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddLeaderboardPerformance", b =>
+                {
+                    b.HasOne("MKDDTracker.Scraper.Data.Entities.MkddCourse", "Course")
+                        .WithMany("LeaderboardPerformances")
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MKDDTracker.Scraper.Data.Entities.MkddPlayer", "Player")
+                        .WithMany("LeaderboardPerformances")
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Course");
+
+                    b.Navigation("Player");
+                });
+
             modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddCourse", b =>
                 {
                     b.Navigation("HistoricalPerformances");
+
+                    b.Navigation("LeaderboardPerformances");
                 });
 
             modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddHistoricalPerformance", b =>
@@ -271,6 +340,8 @@ namespace MKDDTracker.Scraper.Data.Database.Migrations
             modelBuilder.Entity("MKDDTracker.Scraper.Data.Entities.MkddPlayer", b =>
                 {
                     b.Navigation("HistoricalAliases");
+
+                    b.Navigation("LeaderboardPerformances");
                 });
 #pragma warning restore 612, 618
         }

@@ -14,6 +14,7 @@ public sealed class MkddDbContext : DbContext
     public DbSet<MkddHistoricalPerformance> HistoricalPerformances => Set<MkddHistoricalPerformance>();
 
     public DbSet<MkddHistoricalPerformanceSource> HistoricalPerformanceSources => Set<MkddHistoricalPerformanceSource>();
+    public DbSet<MkddLeaderboardPerformance> LeaderboardPerformances => Set<MkddLeaderboardPerformance>();
 
     public MkddDbContext(DbContextOptions<MkddDbContext> options)
         : base(options)
@@ -84,5 +85,27 @@ public sealed class MkddDbContext : DbContext
             .WithMany(x => x.Sources)
             .HasForeignKey(x => x.HistoricalPerformanceId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<MkddLeaderboardPerformance>()
+            .HasIndex(x => new
+            {
+                x.PlayerId,
+                x.CourseId,
+                x.TimeType,
+                x.Frequency
+            })
+            .IsUnique();
+
+        modelBuilder.Entity<MkddLeaderboardPerformance>()
+            .HasOne(x => x.Player)
+            .WithMany(x => x.LeaderboardPerformances)
+            .HasForeignKey(x => x.PlayerId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<MkddLeaderboardPerformance>()
+            .HasOne(x => x.Course)
+            .WithMany(x => x.LeaderboardPerformances)
+            .HasForeignKey(x => x.CourseId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

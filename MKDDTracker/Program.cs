@@ -1,14 +1,73 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MKDDTracker.Scraper.Data.Database;
-using MKDDTracker.Scraper.Parsing;
+using MKDDTracker.Scraper.Data.Entities;
 using MKDDTracker.Scraper.Models;
+using MKDDTracker.Scraper.Parsing;
 using MKDDTracker.Scraper.Services;
 using MKDDTracker.Scraper.Services.EvolutionService;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using MKDDTracker.Scraper.Services.HistoricalImport;
 using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+if (args.Contains(
+    "--check-leaderboards",
+    StringComparer.OrdinalIgnoreCase))
+{
+    string databasePath = ResolveDatabasePath(args);
+
+    var optionsCheck = new DbContextOptionsBuilder<MkddDbContext>()
+        .UseSqlite($"Data Source={databasePath}")
+        .Options;
+
+    await using var dbbase = new MkddDbContext(optionsCheck);
+    Console.WriteLine(
+        $"Joueurs : {await dbbase.Players.CountAsync()}");
+
+    Console.WriteLine(
+        $"Circuits : {await dbbase.Courses.CountAsync()}");
+
+    Console.WriteLine(
+        $"Classements : {await dbbase.LeaderboardPerformances.CountAsync()}");
+
+    Console.WriteLine(
+        $"Performances historiques : {await dbbase.HistoricalPerformances.CountAsync()}");
+
+    return;
+}
+
+if (args.Contains(
+    "--import-leaderboards",
+    StringComparer.OrdinalIgnoreCase))
+{
+    await ImportLeaderboardsAsync(args);
+    return;
+}
+
+if (args.Contains(
+    "--dry-run-leaderboards",
+    StringComparer.OrdinalIgnoreCase))
+{
+    await DryRunLeaderboardsAsync(args);
+    return;
+}
+
+if (args.Contains(
+    "--download-all-leaderboards",
+    StringComparer.OrdinalIgnoreCase))
+{
+    await DownloadAllLeaderboardsAsync();
+    return;
+}
+
+if (args.Contains(
+    "--download-leaderboard",
+    StringComparer.OrdinalIgnoreCase))
+{
+    await DownloadLeaderboardAsync(args);
+    return;
+}
 
 if (args.Contains(
     "--dry-run-fix-pre2003-dates",
@@ -828,6 +887,585 @@ static async Task DryRunHistoricalImportAsync(string[] arguments)
                 $"  - {error}");
         }
     }
+}
+
+static async Task ImportLeaderboardsAsync(string[] arguments)
+{
+    Console.WriteLine("=== IMPORT CLASSEMENTS MKDD ===");
+
+    string databasePath = ResolveDatabasePath(arguments);
+
+    string jsonDirectory = Path.Combine(
+        Directory.GetCurrentDirectory(),
+        "imports",
+        "leaderboards");
+
+    if (!File.Exists(databasePath))
+        throw new FileNotFoundException("Base introuvable.", databasePath);
+
+    string[] files = Directory.GetFiles(jsonDirectory, "*.json");
+
+    if (files.Length != 32)
+        throw new InvalidOperationException(
+            $"32 fichiers attendus, {files.Length} trouvés.");
+
+    // Lire et valider les fichiers avant toute écriture.
+    var imports = new List<(
+        string CourseName,
+        string TimeType,
+        List<MkddPerformance> Performances)>();
+
+    var uniqueKeys = new HashSet<(int, string, string, int?)>();
+
+    foreach (string file in files.OrderBy(f => f))
+    {
+        using JsonDocument document =
+            JsonDocument.Parse(await File.ReadAllTextAsync(file));
+
+        JsonElement root = document.RootElement;
+
+        string courseName =
+            root.GetProperty("CourseName").GetString()!;
+
+        string timeType =
+            root.GetProperty("TimeType").GetString()!;
+
+        var performances = new List<MkddPerformance>();
+
+        foreach (JsonElement element in
+            root.GetProperty("Performances").EnumerateArray())
+        {
+            MkddPerformance performance =
+                element.Deserialize<MkddPerformance>()
+                ?? throw new InvalidOperationException(
+                    $"Performance invalide dans {file}.");
+
+            var key = (
+                performance.SitePlayerId,
+                courseName,
+                timeType,
+                performance.Frequency);
+
+            if (!uniqueKeys.Add(key))
+                throw new InvalidOperationException(
+                    $"Doublon détecté : {key}");
+
+            performances.Add(performance);
+        }
+
+        if (performances.Count !=
+            root.GetProperty("PerformanceCount").GetInt32())
+        {
+            throw new InvalidOperationException(
+                $"Nombre de performances incohérent : {file}");
+        }
+
+        imports.Add((courseName, timeType, performances));
+    }
+
+    Console.WriteLine(
+        $"Performances validées : {uniqueKeys.Count}");
+
+    // Sauvegarde avant migration et import.
+    var backupService = new MkddDatabaseBackupService();
+
+    string backupPath =
+        await backupService.CreateBackupAsync(databasePath);
+
+    Console.WriteLine($"Sauvegarde créée : {backupPath}");
+
+    var options = new DbContextOptionsBuilder<MkddDbContext>()
+        .UseSqlite($"Data Source={databasePath}")
+        .Options;
+
+    await using var db = new MkddDbContext(options);
+
+    // Appliquer les migrations, dont AddLeaderboardPerformances.
+    await db.Database.MigrateAsync();
+
+    await using var transaction =
+        await db.Database.BeginTransactionAsync();
+
+    try
+    {
+        var players = await db.Players.ToDictionaryAsync(
+            p => p.SitePlayerId);
+
+        var courses = await db.Courses.ToDictionaryAsync(
+            c => c.Name,
+            StringComparer.OrdinalIgnoreCase);
+
+        int newPlayers = 0;
+        int inserted = 0;
+        int updated = 0;
+
+        // Créer les joueurs manquants.
+        foreach (MkddPerformance performance in
+            imports.SelectMany(i => i.Performances))
+        {
+            if (players.ContainsKey(performance.SitePlayerId))
+                continue;
+
+            var player = new MkddPlayer
+            {
+                SitePlayerId = performance.SitePlayerId,
+                Name = performance.PlayerName,
+                Country = performance.Country
+            };
+
+            db.Players.Add(player);
+            players.Add(performance.SitePlayerId, player);
+            newPlayers++;
+        }
+
+        await db.SaveChangesAsync();
+
+        // Charger les performances déjà enregistrées.
+        var existing = await db.LeaderboardPerformances
+            .ToListAsync();
+
+        var existingByKey = existing.ToDictionary(
+            p => (
+                p.PlayerId,
+                p.CourseId,
+                p.TimeType,
+                p.Frequency));
+
+        DateTimeOffset importedAt = DateTimeOffset.UtcNow;
+
+        foreach (var import in imports)
+        {
+            if (!courses.TryGetValue(
+                import.CourseName,
+                out MkddCourse? course))
+            {
+                throw new InvalidOperationException(
+                    $"Circuit introuvable : {import.CourseName}");
+            }
+
+            foreach (MkddPerformance source in import.Performances)
+            {
+                MkddPlayer player = players[source.SitePlayerId];
+
+                var key = (
+                    player.Id,
+                    course.Id,
+                    import.TimeType,
+                    source.Frequency);
+
+                if (existingByKey.TryGetValue(
+                    key,
+                    out MkddLeaderboardPerformance? target))
+                {
+                    target.Rank = source.Rank;
+                    target.Time = source.Time;
+                    target.Standard = source.Standard;
+                    target.RecordDate = source.RecordDate;
+                    target.VideoUrl = source.VideoUrl;
+                    target.ImportedAt = importedAt;
+
+                    updated++;
+                }
+                else
+                {
+                    target = new MkddLeaderboardPerformance
+                    {
+                        PlayerId = player.Id,
+                        CourseId = course.Id,
+                        TimeType = import.TimeType,
+                        Frequency = source.Frequency,
+                        Rank = source.Rank,
+                        Time = source.Time,
+                        Standard = source.Standard,
+                        RecordDate = source.RecordDate,
+                        VideoUrl = source.VideoUrl,
+                        ImportedAt = importedAt
+                    };
+
+                    db.LeaderboardPerformances.Add(target);
+                    existingByKey.Add(key, target);
+
+                    inserted++;
+                }
+            }
+        }
+
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        Console.WriteLine();
+        Console.WriteLine("=== IMPORT TERMINÉ ===");
+        Console.WriteLine($"Nouveaux joueurs : {newPlayers}");
+        Console.WriteLine($"Performances insérées : {inserted}");
+        Console.WriteLine($"Performances mises à jour : {updated}");
+        Console.WriteLine($"Sauvegarde : {backupPath}");
+    }
+    catch
+    {
+        await transaction.RollbackAsync();
+        throw;
+    }
+}
+
+static async Task DryRunLeaderboardsAsync(string[] arguments)
+{
+    Console.WriteLine("=== DRY-RUN CLASSEMENTS MKDD ===");
+
+    string databasePath = ResolveDatabasePath(arguments);
+
+    string jsonDirectory = Path.Combine(
+        Directory.GetCurrentDirectory(),
+        "imports",
+        "leaderboards");
+
+    if (!File.Exists(databasePath))
+    {
+        Console.WriteLine($"Base introuvable : {databasePath}");
+        return;
+    }
+
+    if (!Directory.Exists(jsonDirectory))
+    {
+        Console.WriteLine($"Dossier introuvable : {jsonDirectory}");
+        return;
+    }
+
+    string[] files = Directory.GetFiles(
+        jsonDirectory,
+        "*.json");
+
+    if (files.Length != 32)
+    {
+        Console.WriteLine(
+            $"Attention : {files.Length} fichiers trouvés au lieu de 32.");
+        return;
+    }
+
+    var options = new DbContextOptionsBuilder<MkddDbContext>()
+        .UseSqlite(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly
+            }.ToString())
+        .Options;
+
+    await using var db = new MkddDbContext(options);
+
+    HashSet<int> existingPlayerIds =
+        (await db.Players
+            .AsNoTracking()
+            .Select(player => player.SitePlayerId)
+            .ToListAsync())
+        .ToHashSet();
+
+    HashSet<string> existingCourseNames =
+        (await db.Courses
+            .AsNoTracking()
+            .Select(course => course.Name)
+            .ToListAsync())
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    var jsonPlayerIds = new HashSet<int>();
+    var jsonCourseNames =
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    int totalPerformances = 0;
+
+    foreach (string file in files)
+    {
+        using JsonDocument document =
+            JsonDocument.Parse(
+                await File.ReadAllTextAsync(file));
+
+        JsonElement root = document.RootElement;
+
+        string courseName =
+            root.GetProperty("CourseName").GetString()!;
+
+        jsonCourseNames.Add(courseName);
+
+        JsonElement performances =
+            root.GetProperty("Performances");
+
+        totalPerformances += performances.GetArrayLength();
+
+        foreach (JsonElement performance in
+            performances.EnumerateArray())
+        {
+            int sitePlayerId =
+                performance
+                    .GetProperty("SitePlayerId")
+                    .GetInt32();
+
+            jsonPlayerIds.Add(sitePlayerId);
+        }
+    }
+
+    int existingPlayers =
+        jsonPlayerIds.Count(existingPlayerIds.Contains);
+
+    int newPlayers =
+        jsonPlayerIds.Count - existingPlayers;
+
+    int existingCourses =
+        jsonCourseNames.Count(existingCourseNames.Contains);
+
+    int newCourses =
+        jsonCourseNames.Count - existingCourses;
+
+    Console.WriteLine();
+    Console.WriteLine($"Base : {databasePath}");
+    Console.WriteLine($"Fichiers JSON : {files.Length}");
+    Console.WriteLine($"Performances JSON : {totalPerformances}");
+    Console.WriteLine($"Joueurs uniques : {jsonPlayerIds.Count}");
+    Console.WriteLine($"Joueurs existants : {existingPlayers}");
+    Console.WriteLine($"Nouveaux joueurs : {newPlayers}");
+    Console.WriteLine($"Circuits existants : {existingCourses}");
+    Console.WriteLine($"Nouveaux circuits : {newCourses}");
+
+    Console.WriteLine();
+    Console.WriteLine("Aucune modification effectuée.");
+}
+
+static async Task DownloadAllLeaderboardsAsync()
+{
+    Console.WriteLine(
+        "=== TÉLÉCHARGEMENT COMPLET DES CLASSEMENTS MKDD ===");
+
+    string[] courses =
+    [
+        "Luigi Circuit",
+        "Peach Beach",
+        "Baby Park",
+        "Dry Dry Desert",
+        "Mushroom Bridge",
+        "Mario Circuit",
+        "Daisy Cruiser",
+        "Waluigi Stadium",
+        "Sherbet Land",
+        "Mushroom City",
+        "Yoshi Circuit",
+        "DK Mountain",
+        "Wario Colosseum",
+        "Dino Dino Jungle",
+        "Bowser's Castle",
+        "Rainbow Road"
+    ];
+
+    // Dossier imports/leaderboards à la racine du projet.
+    string outputDirectory = Path.Combine(
+        Directory.GetCurrentDirectory(),
+        "imports",
+        "leaderboards");
+
+    Directory.CreateDirectory(outputDirectory);
+
+    Console.WriteLine(
+        $"Dossier de sauvegarde : {outputDirectory}");
+
+    using var httpClient = new HttpClient
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
+
+    httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "MKDDTracker/1.0");
+
+    var downloader =
+        new MkddLeaderboardDownloader(httpClient);
+
+    var jsonOptions = new JsonSerializerOptions
+    {
+        WriteIndented = true
+    };
+
+    int totalPerformances = 0;
+    int successfulRankings = 0;
+
+    for (int courseIndex = 0;
+         courseIndex < courses.Length;
+         courseIndex++)
+    {
+        for (int typeIndex = 0;
+             typeIndex < 2;
+             typeIndex++)
+        {
+            int courseId = courseIndex * 2 + typeIndex;
+
+            string timeType =
+                typeIndex == 0
+                    ? "ThreeLap"
+                    : "Flap";
+
+            string courseName = courses[courseIndex];
+
+            Console.WriteLine();
+            Console.WriteLine(
+                $"=== {courseName} / {timeType} ===");
+
+            try
+            {
+                IReadOnlyList<MkddPerformance> performances =
+                    await downloader.DownloadAsync(courseId);
+
+                if (performances.Count == 0)
+                {
+                    Console.WriteLine(
+                        "ATTENTION : classement vide, aucun fichier créé.");
+                    continue;
+                }
+
+                string fileName =
+                    $"{courseId:D2}-{timeType.ToLowerInvariant()}.json";
+
+                string filePath =
+                    Path.Combine(outputDirectory, fileName);
+
+                var export = new
+                {
+                    CourseId = courseId,
+                    CourseName = courseName,
+                    TimeType = timeType,
+                    SourceUrl =
+                        $"https://www.mariokart64.com/mkdd/coursec.php?cid={courseId}",
+                    DownloadedAt = DateTimeOffset.UtcNow,
+                    PerformanceCount = performances.Count,
+                    Performances = performances
+                };
+
+                string json =
+                    JsonSerializer.Serialize(export, jsonOptions);
+
+                await File.WriteAllTextAsync(
+                    filePath,
+                    json);
+
+                Console.WriteLine(
+                    $"Fichier créé : {fileName}");
+
+                Console.WriteLine(
+                    $"Performances : {performances.Count}");
+
+                Console.WriteLine(
+                    $"Premier rang : {performances.Min(p => p.Rank)}");
+
+                Console.WriteLine(
+                    $"Dernier rang : {performances.Max(p => p.Rank)}");
+
+                totalPerformances += performances.Count;
+                successfulRankings++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"ERREUR : {ex.Message}");
+            }
+
+            await Task.Delay(
+                TimeSpan.FromSeconds(2));
+        }
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("=== BILAN FINAL ===");
+
+    Console.WriteLine(
+        $"Classements sauvegardés : {successfulRankings}/32");
+
+    Console.WriteLine(
+        $"Performances sauvegardées : {totalPerformances}");
+
+    Console.WriteLine(
+        $"Dossier : {outputDirectory}");
+
+    Console.WriteLine(
+        "La base de données n'a pas été modifiée.");
+}
+
+static async Task DownloadLeaderboardAsync(string[] arguments)
+{
+    Console.WriteLine(
+        "=== TÉLÉCHARGEMENT CLASSEMENT MKDD ===");
+
+    int courseId = 0;
+
+    int argumentIndex = Array.FindIndex(
+        arguments,
+        argument => string.Equals(
+            argument,
+            "--download-leaderboard",
+            StringComparison.OrdinalIgnoreCase));
+
+    if (argumentIndex >= 0 &&
+        argumentIndex + 1 < arguments.Length &&
+        int.TryParse(
+            arguments[argumentIndex + 1],
+            out int parsedCourseId))
+    {
+        courseId = parsedCourseId;
+    }
+
+    Console.WriteLine($"CourseId : {courseId}");
+    Console.WriteLine();
+
+    using var httpClient = new HttpClient
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
+
+    httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "MKDDTracker/1.0");
+
+    var downloader =
+        new MkddLeaderboardDownloader(httpClient);
+
+    IReadOnlyList<MkddPerformance> performances =
+        await downloader.DownloadAsync(courseId);
+
+    Console.WriteLine();
+    Console.WriteLine("=== RÉSULTATS ===");
+
+    Console.WriteLine(
+        $"Performances récupérées : {performances.Count}");
+
+    if (performances.Count == 0)
+    {
+        Console.WriteLine("Aucune performance récupérée.");
+        return;
+    }
+
+    Console.WriteLine(
+        $"Premier rang : {performances.Min(p => p.Rank)}");
+
+    Console.WriteLine(
+        $"Dernier rang : {performances.Max(p => p.Rank)}");
+
+    int tiedRanks =
+        performances
+            .GroupBy(p => p.Rank)
+            .Count(group => group.Count() > 1);
+
+    Console.WriteLine(
+        $"Rangs ex æquo : {tiedRanks}");
+
+    Console.WriteLine();
+    Console.WriteLine(
+        "Exemple des 5 premières performances :");
+
+    foreach (MkddPerformance performance in
+        performances.Take(5))
+    {
+        Console.WriteLine(
+            $"#{performance.Rank} | " +
+            $"{performance.PlayerName} | " +
+            $"{performance.Time} | " +
+            $"{performance.RecordDate}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine(
+        "Aucune donnée enregistrée en base.");
 }
 
 static async Task AnalyzeHistoricalImportAsync(string[] arguments)

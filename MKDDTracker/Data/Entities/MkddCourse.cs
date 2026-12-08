@@ -7,4 +7,5 @@ public sealed class MkddCourse
     public required string Name { get; set; }
 
     public ICollection<MkddHistoricalPerformance> HistoricalPerformances { get; set; } = [];
+    public ICollection<MkddLeaderboardPerformance> LeaderboardPerformances { get; set; } = [];
 }
