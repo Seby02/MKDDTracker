@@ -1,4 +1,4 @@
-
+﻿
 .mkdd-nav {
     display: flex;
     flex-direction: column;
@@ -190,3 +190,40 @@
     color: #91a3bb;
 }
 
+.mkdd-submenu {
+    width: 100%;
+}
+
+.mkdd-submenu-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    cursor: pointer;
+    list-style: none;
+}
+
+    .mkdd-submenu-toggle::-webkit-details-marker {
+        display: none;
+    }
+
+    .mkdd-submenu-toggle::marker {
+        content: "";
+    }
+
+.mkdd-submenu-arrow::after {
+    content: "▸";
+}
+
+.mkdd-submenu[open] .mkdd-submenu-arrow::after {
+    content: "▾";
+}
+
+.mkdd-submenu-content {
+    margin-left: 1.5rem;
+    padding-left: 0.75rem;
+    border-left: 2px solid rgba(128, 128, 128, 0.25);
+}
+
+.mkdd-submenu-link {
+    font-size: 0.95rem;
+}

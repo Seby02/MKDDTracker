@@ -29,10 +29,27 @@
             <span>Tableau de bord</span>
         </NavLink>
 
-        <NavLink class="mkdd-link" href="ranking">
-            <span class="mkdd-link-icon">🏆</span>
-            <span>Classements</span>
-        </NavLink>
+        <details class="mkdd-submenu" open>
+            <summary class="mkdd-link mkdd-submenu-toggle">
+                <span class="mkdd-link-icon">🏆</span>
+                <span>Classements</span>
+                <span class="mkdd-submenu-arrow ms-auto"></span>
+            </summary>
+
+            <div class="mkdd-submenu-content">
+                <NavLink class="mkdd-link mkdd-submenu-link"
+                         href="ranking">
+                    <span class="mkdd-link-icon">📜</span>
+                    <span>Historiques</span>
+                </NavLink>
+
+                <NavLink class="mkdd-link mkdd-submenu-link"
+                         href="classements">
+                    <span class="mkdd-link-icon">🏁</span>
+                    <span>Modernes</span>
+                </NavLink>
+            </div>
+        </details>
 
         <NavLink class="mkdd-link" href="joueurs">
             <span class="mkdd-link-icon">👤</span>
@@ -64,3 +81,7 @@
         <span>Suivez chaque milliseconde.</span>
     </div>
 </div>
+@code 
+{
+
+}

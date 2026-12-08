@@ -2,10 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MKDDTracker.Scraper.Data.Database;
-using MKDDTracker.Scraper.Services.Database;
 using MKDDTracker.Scraper.Services.Dashboard;
+using MKDDTracker.Scraper.Services.Database;
 using MKDDTracker.Scraper.Services.EvolutionService;
 using MKDDTracker.Scraper.Services.HistoricalImport;
+using MKDDTracker.Scraper.Services.Leaderboard;
 
 namespace MKDDTracker.Web;
 
@@ -42,6 +43,7 @@ public static class MkddWebServiceRegistration
         services.AddScoped<MkddHistoricalDashboardService>();
         services.AddScoped<MkddHistoricalImportService>();
         services.AddScoped<MkddHistoricalMultiPlayerComparisonService>();
+        services.AddScoped<MkddModernLeaderboardService>();
         services.AddScoped<MkddHistoricalRankingService>(
     serviceProvider =>
         new MkddHistoricalRankingService(

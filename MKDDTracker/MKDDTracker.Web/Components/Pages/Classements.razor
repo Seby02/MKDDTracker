@@ -1,0 +1,290 @@
+﻿@page "/classements"
+@rendermode InteractiveServer
+
+@using MKDDTracker.Scraper.Services.Leaderboard
+@inject MkddModernLeaderboardService LeaderboardService
+
+<PageTitle>Classements modernes - MKDDTracker</PageTitle>
+
+<h1>Classements modernes</h1>
+
+<p class="text-muted">
+    Classements combinés (50 Hz + 60 Hz) de Mario Kart: Double Dash!!
+</p>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h4 class="mb-3">Filtres</h4>
+
+        <div class="row g-3">
+            <div class="col-md-5">
+                <label class="form-label">Circuit</label>
+
+                <select class="form-select"
+                        @bind="selectedCourse"
+                        @bind:after="OnFiltersChangedAsync">
+
+                    @foreach (string course in courses)
+                    {
+                        <option value="@course">
+                            @course
+                        </option>
+                    }
+                </select>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label">Type de chrono</label>
+
+                <select class="form-select"
+                        @bind="selectedTimeType"
+                        @bind:after="OnFiltersChangedAsync">
+
+                    <option value="ThreeLap">Three Lap</option>
+                    <option value="Flap">Flap</option>
+                </select>
+            </div>
+
+@*             <div class="col-md-3">
+                <label class="form-label">Fréquence</label>
+
+                <select class="form-select"
+                        @bind="selectedFrequency"
+                        @bind:after="OnFiltersChangedAsync">
+
+                    <option value="">Toutes</option>
+                    <option value="50">50 Hz</option>
+                    <option value="60">60 Hz</option>
+                    <option value="unknown">Inconnue</option>
+
+                </select>
+            </div> *@
+
+            <div class="col-md-4">
+                <label class="form-label">Rechercher un joueur</label>
+
+                <input class="form-control"
+                       placeholder="Nom du joueur"
+                       @bind="playerSearch"
+                       @bind:event="oninput"
+                       @bind:after="OnFiltersChangedAsync" />
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(errorMessage))
+{
+    <div class="alert alert-danger">
+        @errorMessage
+    </div>
+}
+else if (loading)
+{
+    <p>Chargement du classement...</p>
+}
+else if (leaderboard is null ||
+         leaderboard.Entries.Count == 0)
+{
+    <div class="alert alert-info">
+        Aucune performance trouvée pour ces critères.
+    </div>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="mb-0">
+            @selectedCourse
+            -
+            @(selectedTimeType == "ThreeLap" ? "Three Lap" : "Flap")
+        </h2>
+
+        <span class="badge text-bg-primary">
+            @leaderboard.TotalCount performances
+        </span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle modern-leaderboard-table">
+            <thead>
+                <tr>
+                    <th>Rang</th>
+                    <th>Joueur</th>
+                    <th>Pays</th>
+                    <th>Chrono</th>
+                    <th>Standard</th>
+                    <th>Date</th>
+                    <th>Vidéo</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                @foreach (MkddModernLeaderboardEntry entry
+                            in leaderboard.Entries)
+                {
+                    <tr>
+                        <td>
+                            <strong>#@entry.Rank</strong>
+                        </td>
+
+                        <td>
+                            @entry.PlayerName
+                        </td>
+
+                        <td>
+                            @(entry.Country ?? "—")
+                        </td>
+
+                        <td>
+                            <strong>@FormatRaceTime(entry.Time)</strong>
+                        </td>
+
+                        <td>
+                            @entry.Standard
+                        </td>
+
+                        <td>
+                            @entry.RecordDate.ToString("dd/MM/yyyy")
+                        </td>
+
+                        <td>
+                            @if (!string.IsNullOrWhiteSpace(entry.VideoUrl))
+                            {
+                                <a href="@entry.VideoUrl"
+                                   target="_blank"
+                                   rel="noopener noreferrer">
+                                    Voir
+                                </a>
+                            }
+                            else
+                            {
+                                <span class="text-muted">—</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mt-3">
+        <button class="btn btn-outline-primary"
+                disabled="@(loading || currentPage <= 1)"
+                @onclick="PreviousPageAsync">
+            Précédent
+        </button>
+
+        <span>
+            Page @currentPage / @leaderboard.TotalPages
+        </span>
+
+        <button class="btn btn-outline-primary"
+                disabled="@(loading || currentPage >= leaderboard.TotalPages)"
+                @onclick="NextPageAsync">
+            Suivant
+        </button>
+    </div>
+}
+
+<style>
+    .modern-leaderboard-table thead th {
+        font-size: 1.1rem;
+        font-weight: 700;
+        padding: 1rem 0.75rem;
+        white-space: nowrap;
+    }
+
+    .modern-leaderboard-table tbody td {
+        font-size: 1rem;
+        padding: 0.75rem;
+    }
+</style>
+
+
+@code {
+    private IReadOnlyList<string> courses = [];
+    private string selectedFrequency = "";
+    private string selectedCourse = "";
+    private string selectedTimeType = "ThreeLap";
+    private string playerSearch = "";
+
+    private int currentPage = 1;
+
+    private MkddModernLeaderboardPage? leaderboard;
+
+    private bool loading;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            courses = await LeaderboardService.GetCoursesAsync();
+
+            selectedCourse = courses.Contains("Luigi Circuit")
+                ? "Luigi Circuit"
+                : courses.FirstOrDefault() ?? "";
+
+            await LoadLeaderboardAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task OnFiltersChangedAsync()
+    {
+        currentPage = 1;
+        await LoadLeaderboardAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (currentPage <= 1)
+            return;
+
+        currentPage--;
+        await LoadLeaderboardAsync();
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (leaderboard is null ||
+            currentPage >= leaderboard.TotalPages)
+            return;
+
+        currentPage++;
+        await LoadLeaderboardAsync();
+    }
+
+    private async Task LoadLeaderboardAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selectedCourse))
+            return;
+
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            leaderboard = await LeaderboardService.GetPageAsync(
+                selectedCourse,
+                selectedTimeType,
+                playerSearch,
+                
+                currentPage);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static string FormatRaceTime(TimeSpan time) =>
+        $"{(int)time.TotalMinutes}:{time.Seconds:00}.{time.Milliseconds:000}";
+}

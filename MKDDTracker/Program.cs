@@ -12,6 +12,38 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 
 if (args.Contains(
+    "--check-leaderboard-frequencies",
+    StringComparer.OrdinalIgnoreCase))
+{
+    string databasePath = ResolveDatabasePath(args);
+
+    var options2 = new DbContextOptionsBuilder<MkddDbContext>()
+        .UseSqlite($"Data Source={databasePath}")
+        .Options;
+
+    await using var db2 = new MkddDbContext(options2);
+
+    var frequencies = await db2.LeaderboardPerformances
+        .AsNoTracking()
+        .GroupBy(p => p.Frequency)
+        .Select(group => new
+        {
+            Frequency = group.Key,
+            Count = group.Count()
+        })
+        .ToListAsync();
+
+    foreach (var frequency in frequencies)
+    {
+        Console.WriteLine(
+            $"Fréquence : {frequency.Frequency?.ToString() ?? "Inconnue"} | " +
+            $"Performances : {frequency.Count}");
+    }
+
+    return;
+}
+
+if (args.Contains(
     "--check-leaderboards",
     StringComparer.OrdinalIgnoreCase))
 {
