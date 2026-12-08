@@ -248,10 +248,8 @@ else if (isMultiPlayerMode)
                                 @FormatRaceTime(player.FinalTime)
                             </td>
 
-                            <td class="@GetTimeImprovementClass(
-                                                                                                player.TimeImprovement)">
-                    @FormatTimeImprovement(
-                                        player.TimeImprovement)
+                            <td class="@GetTimeImprovementClass(player.TimeImprovement)">
+                    @FormatTimeImprovement(player.TimeImprovement)
                 </td>
 
                 <td>
@@ -262,8 +260,7 @@ else if (isMultiPlayerMode)
                     @FormatRank(player.FinalRank)
                 </td>
 
-                <td class="@GetPlacesClass(
-                                                                        player.PlacesGained)">
+                <td class="@GetPlacesClass(player.PlacesGained)">
                     @FormatPlaces(player.PlacesGained)
                 </td>
 
@@ -276,11 +273,20 @@ else if (isMultiPlayerMode)
             </table>
         </div>
 
-        <div class="alert alert-secondary mt-3">
-            Les graphiques multi-joueurs seront ajoutés dans
-            l'étape suivante. Les graphiques actuels restent
-            disponibles en mode joueur unique.
-        </div>
+        @if (multiPlayerTimeSeries.Any(
+            series => series.Points.Count > 0))
+        {
+            <div class="mt-4">
+                <MkddHistoricalMultiPlayerTimeEvolutionChart Series="multiPlayerTimeSeries" />
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-info mt-3">
+                Aucun point historique disponible
+                pour tracer les chronos des joueurs sélectionnés.
+            </div>
+        }
     }
 }
 else if (comparison is null)
@@ -306,8 +312,7 @@ else
             MkddHistoricalRankingComparisonStatus.Unavailable)
     {
         <div class="alert alert-warning">
-            Le classement historique n'est pas disponible
-            pour ces critères.
+            Le classement historique n'est pas disponible pour ces critères.
         </div>
     }
     else
@@ -316,8 +321,7 @@ else
                      MkddHistoricalRankingComparisonStatus.NewEntrant)
         {
             <div class="alert alert-info">
-                Ce joueur est un nouvel entrant :
-                il n'apparaît pas dans le classement initial.
+                Ce joueur est un nouvel entrant : il n'apparaît pas dans le classement initial.
             </div>
         }
         else if (entry.Status ==
@@ -501,6 +505,7 @@ else
     private bool isMultiPlayerMode;
     private HashSet<int> selectedMultiPlayerIds = [];
     private MkddHistoricalMultiPlayerComparison? multiPlayerComparison;
+    private List<HistoricalPlayerTimeSeries> multiPlayerTimeSeries = [];
     private string selectedPlayerKey = "";
     private string selectedCourse = "";
     private string selectedTimeType = "ThreeLap";
@@ -525,24 +530,17 @@ else
     [SupplyParameterFromQuery(Name = "frequency")]
     private string? FrequencyFromQuery { get; set; }
 
-    private HistoricalPlayerOption? selectedPlayer =>
-        players.FirstOrDefault(player => player.Key == selectedPlayerKey);
+    private HistoricalPlayerOption? selectedPlayer => players.FirstOrDefault(player => player.Key == selectedPlayerKey);
 
-    private MkddHistoricalRankingComparisonEntry? selectedEntry =>
-        comparison?.Entries.FirstOrDefault(entry =>
-            selectedPlayer?.PlayerId is not null
-                ? entry.PlayerId == selectedPlayer.PlayerId
-                : entry.HistoricalPlayerAliasId == selectedPlayer?.HistoricalPlayerAliasId);
+    private MkddHistoricalRankingComparisonEntry? selectedEntry => comparison?.Entries.FirstOrDefault(entry => selectedPlayer?.PlayerId is not null ? 
+        entry.PlayerId == selectedPlayer.PlayerId : entry.HistoricalPlayerAliasId == selectedPlayer?.HistoricalPlayerAliasId);
 
     private bool AreDatesValid => startDate.Date <= endDate.Date;
 
     private bool HasValidMultiPlayerSelection =>
     selectedMultiPlayerIds.Count is >= 2 and <= 4;
 
-    private bool CanAnalyze =>
-    !loading &&
-    AreDatesValid &&
-    !string.IsNullOrWhiteSpace(selectedCourse) &&
+    private bool CanAnalyze => !loading && AreDatesValid && !string.IsNullOrWhiteSpace(selectedCourse) &&
     (
         isMultiPlayerMode
             ? HasValidMultiPlayerSelection
@@ -550,8 +548,7 @@ else
               availableHistoricalCount > 0
     );
 
-    private IReadOnlyList<HistoricalPlayerOption> modernPlayers =>
-    players
+    private IReadOnlyList<HistoricalPlayerOption> modernPlayers => players
         .Where(player =>
             player.PlayerId.HasValue)
         .OrderBy(player =>
@@ -589,20 +586,12 @@ else
             return;
         }
 
-        isMultiPlayerMode =
-            multiPlayerMode;
-
-        errorMessage =
-            null;
-
-        comparison =
-            null;
-
-        timeline =
-            null;
-
-        multiPlayerComparison =
-            null;
+        isMultiPlayerMode = multiPlayerMode;
+        errorMessage = null;
+        comparison = null;
+        timeline = null;
+        multiPlayerComparison = null;
+        multiPlayerTimeSeries.Clear();
 
         if (isMultiPlayerMode)
         {
@@ -616,57 +605,43 @@ else
     {
         selectedMultiPlayerIds.Clear();
 
-        HistoricalPlayerOption? currentPlayer =
-            selectedPlayer;
+        HistoricalPlayerOption? currentPlayer = selectedPlayer;
 
         if (currentPlayer?.PlayerId is not null)
         {
-            selectedMultiPlayerIds.Add(
-                currentPlayer.PlayerId.Value);
+            selectedMultiPlayerIds.Add(currentPlayer.PlayerId.Value);
         }
 
-        foreach (HistoricalPlayerOption player
-                 in modernPlayers)
+        foreach (HistoricalPlayerOption player in modernPlayers)
         {
-
             if (selectedMultiPlayerIds.Count >= 2)
             {
                 break;
             }
 
-            selectedMultiPlayerIds.Add(
-                player.PlayerId!.Value);
-
+            selectedMultiPlayerIds.Add(player.PlayerId!.Value);
         }
     }
 
-    private async Task OnMultiPlayerChangedAsync(
-    int playerId,
-    ChangeEventArgs eventArgs)
+    private async Task OnMultiPlayerChangedAsync(int playerId, ChangeEventArgs eventArgs)
     {
-        bool isSelected =
-            eventArgs.Value is bool value &&
-            value;
+        bool isSelected = eventArgs.Value is bool value && value;
 
         if (isSelected)
         {
             if (selectedMultiPlayerIds.Count < 4)
             {
-                selectedMultiPlayerIds.Add(
-                    playerId);
+                selectedMultiPlayerIds.Add(playerId);
             }
         }
         else
         {
-            selectedMultiPlayerIds.Remove(
-                playerId);
+            selectedMultiPlayerIds.Remove(playerId);
         }
 
-        errorMessage =
-            null;
-
-        multiPlayerComparison =
-            null;
+        errorMessage = null;
+        multiPlayerComparison = null;
+        multiPlayerTimeSeries.Clear();
 
         await LoadAvailableDatesAsync();
     }
@@ -736,17 +711,11 @@ else
 
     private async Task OnCriteriaChangedAsync()
     {
-        errorMessage =
-            null;
-
-        comparison =
-            null;
-
-        timeline =
-            null;
-
-        multiPlayerComparison =
-            null;
+        errorMessage = null;
+        comparison = null;
+        timeline = null;
+        multiPlayerComparison = null;
+        multiPlayerTimeSeries.Clear();
 
         await LoadAvailableDatesAsync();
     }
@@ -861,6 +830,7 @@ else
         comparison = null;
         timeline = null;
         multiPlayerComparison = null;
+        multiPlayerTimeSeries.Clear();
 
         if (!AreDatesValid)
         {
@@ -971,8 +941,8 @@ else
     }
 
     private async Task AnalyzeMultiPlayerAsync(
-        DateTimeOffset startAt,
-        DateTimeOffset endAt)
+    DateTimeOffset startAt,
+    DateTimeOffset endAt)
     {
         if (!HasValidMultiPlayerSelection)
         {
@@ -988,23 +958,45 @@ else
                 selectedFrequency,
                 startAt,
                 endAt);
+
+        var series = new List<HistoricalPlayerTimeSeries>();
+
+        foreach (HistoricalPlayerOption player in modernPlayers
+            .Where(player =>
+                selectedMultiPlayerIds.Contains(player.PlayerId!.Value)))
+        {
+            MkddHistoricalPlayerTimeline? playerTimeline =
+                await TimelineService.GetTimelineAsync(
+                    player,
+                    selectedCourse,
+                    selectedTimeType,
+                    selectedFrequency,
+                    startAt,
+                    endAt);
+
+            if (playerTimeline is null ||
+                playerTimeline.Points.Count == 0)
+            {
+                continue;
+            }
+
+            series.Add(
+                new HistoricalPlayerTimeSeries(
+                    player.PlayerId!.Value,
+                    player.DisplayName,
+                    playerTimeline.Points));
+        }
+
+        multiPlayerTimeSeries = series;
     }
 
-    private static string FormatFrequency(
-    HistoricalFrequencyFilter frequency) =>
-    frequency switch
+
+    private static string FormatFrequency(HistoricalFrequencyFilter frequency) => frequency switch
     {
-        HistoricalFrequencyFilter.Hz50 =>
-            "50 Hz",
-
-        HistoricalFrequencyFilter.Hz60 =>
-            "60 Hz",
-
-        HistoricalFrequencyFilter.Unknown =>
-            "Fréquence inconnue",
-
-        _ =>
-            "Toutes fréquences"
+        HistoricalFrequencyFilter.Hz50 => "50 Hz",
+        HistoricalFrequencyFilter.Hz60 => "60 Hz",
+        HistoricalFrequencyFilter.Unknown => "Fréquence inconnue",
+        _ => "Toutes fréquences"
     };
 
     private static string FormatRank(int? rank) => rank is null ? "—" : $"#{rank}";
